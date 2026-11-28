@@ -63,6 +63,28 @@ dtypes, made with `llama-quantize --pure`. "From DRAM" is machine-wide memory-co
 as a share of the weight bytes l3m streams per token (`sudo ./l3m bench`). Against fp32, bf16
 and q8_0 stay within 0.2% perplexity, and q4_0 costs stories110M 1.8% (`bench/ppl.py`).
 
+### AMD EPYC 9555P
+
+One 64-core EPYC 9555P has eight 32 MiB L3 caches. Each row uses consecutive physical cores starting
+at CPU 0, a 256-token context, and the median of seven decode runs with `-n 256`. l3m uses AVX-512
+and greedy decoding. In cold runs, l3m flushes weights before each token and subtracts the mean time
+workers spend flushing and synchronizing from elapsed time.
+CPU-only llama.cpp (`8e23278`) uses synthetic token IDs with `llama-bench -p 0`. Its column shows
+the best median among powers of two up to the l3m core count and the full count. Both engines use
+the same checkpoints and matrix dtypes, including the tied output head. l3m calibrates q4_0 at export.
+
+| model | l3m cores | l3m tok/s | l3m cold tok/s | llama.cpp threads | llama.cpp tok/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| stories15M bf16 | 8 | 13,992 | 3,325 | 8 | 3,807 |
+| stories15M q8_0 | 8 | 19,877 | 5,663 | 8 | 7,685 |
+| stories42M q8_0 | 16 | 9,223 | 3,719 | 16 | 2,682 |
+| stories110M q4_0 | 24 | 5,482 | 3,091 | 24 | 1,387 |
+| stories110M q8_0 | 32 | 4,398 | 2,466 | 32 | 1,312 |
+| SmolLM2-135M q8_0 | 48 | 2,123 | 1,432 | 32 | 650 |
+
+In a separate five-run placement sweep, stories15M q8_0 ran at 19,699 tok/s on eight cores sharing
+one L3 and 12,079 tok/s on one core from each of the eight L3s.
+
 ## Prior work
 
 The closest prior work is
