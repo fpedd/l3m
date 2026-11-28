@@ -56,7 +56,6 @@ int l3m_parse_cpus(const char *list, int *cpus, int max) {
 int l3m_hw_probe(l3m_hw *hw) {
     memset(hw, 0, sizeof *hw);
     memset(hw->core_of, -1, sizeof hw->core_of);
-    int l3_id[L3M_MAX_GROUPS];
     long n_cpus = sysconf(_SC_NPROCESSORS_CONF);
     for (int cpu = 0; cpu < n_cpus && cpu < L3M_MAX_CPUS; cpu++) {
         char sib[256];                                   // no topology/ directory: the CPU is offline
@@ -85,10 +84,10 @@ int l3m_hw_probe(l3m_hw *hw) {
             }
             if (level == 3) {
                 int id = (int)read_long("/sys/devices/system/cpu/cpu%d/cache/index%d/id", cpu, i), g;
-                for (g = 0; g < hw->n_groups && l3_id[g] != id; g++) {}
+                for (g = 0; g < hw->n_groups && hw->l3_id[g] != id; g++) {}
                 if (g == hw->n_groups) {
                     if (g == L3M_MAX_GROUPS) return -1;
-                    l3_id[g] = id;
+                    hw->l3_id[g] = id;
                     hw->l3_bytes[g] = read_size("/sys/devices/system/cpu/cpu%d/cache/index%d/size", cpu, i);
                     hw->n_groups++;
                 }
@@ -115,6 +114,7 @@ int l3m_hw_probe(l3m_hw *hw) {
         long l2 = sysconf(_SC_LEVEL2_CACHE_SIZE), l3 = sysconf(_SC_LEVEL3_CACHE_SIZE);
         hw->l3_bytes[0] = l3 > 0 ? (size_t)l3 : 32u << 20;
         hw->n_groups = 1;
+        hw->l3_id[0] = -1;
         hw->group_cores[0] = hw->n_cores;
         for (int i = 0; i < hw->n_cores; i++) hw->core[i].group = 0, hw->core[i].l2_bytes = l2 > 0 ? (size_t)l2 : 1u << 20;
         fprintf(stderr, "l3m: no cache topology in sysfs, assuming %.1f MiB L2 per core and one %.1f MiB L3\n",

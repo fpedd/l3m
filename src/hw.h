@@ -18,6 +18,7 @@ typedef struct {
     l3m_core core[L3M_MAX_CORES];
     short    core_of[L3M_MAX_CPUS];    // logical CPU -> index into core, -1 if unknown
     int      n_groups;                 // one per distinct L3
+    int      l3_id[L3M_MAX_GROUPS];    // sysfs cache ID, -1 if unknown
     int      group_cores[L3M_MAX_GROUPS];
     size_t   l3_bytes[L3M_MAX_GROUPS]; // per group
     char     name[64];                 // model name from /proc/cpuinfo
