@@ -231,10 +231,11 @@ def test_core_counts_give_identical_logits(exports, spec):
 def test_cold_matches_warm(exports):
     path = exports[("tiny_llama", "q8_0")]
     warm, cold = l3m.Model(path, force=True), l3m.Model(path, force=True, cold=True)
-    a, b = (m.generate(m.encode(PROMPT), 24, temperature=0) for m in (warm, cold))
-    assert a == b and len(a) == 24
-    p = cold.perf()
-    assert p["ns_token"] > 0 and 0 <= p["ns_wait"] < p["ns_token"]
+    for count in (24, 1):
+        a, b = (m.generate(m.encode(PROMPT), count, temperature=0) for m in (warm, cold))
+        assert a == b and len(a) == count
+        p = cold.perf()
+        assert p["ns_token"] > 0 and 0 <= p["ns_wait"] < p["ns_token"]
 
 
 @pytest.mark.parametrize("spec", SPECS)

@@ -44,6 +44,7 @@ typedef struct {
     float   *x, *xb, *qkv, *gate;         // private activations
     void    *scratch;                     // for l3m_vec_prepare
     float   *probs;                       // sampling scratch over the owned vocab slice
+    double   cold_ns;                     // time in eviction and its sync since the last read
     double   cold_wait_ns;                // time in the post-flush sync, taken out of wait
 } worker;
 
@@ -81,7 +82,7 @@ struct l3m_model {
     void              *user;
     // accounting for l3m_perf_read
     l3m_hwcounters    *hc;
-    double             tokens, ns, wait_ns, cold_ns;
+    double             tokens, ns, wait_ns;
     char               desc[160];
 };
 
@@ -334,7 +335,7 @@ static void evict(l3m_model *m, worker *w) {
     _mm_sfence();
     l3m_sync(m->pool, w->rank);
     w->cold_wait_ns += l3m_sync_wait_ns(m->pool, w->rank) - w0;
-    if (w->rank == 0) m->cold_ns += l3m_now_ns() - t0;
+    w->cold_ns += l3m_now_ns() - t0;
 }
 
 // Rank 0 decides when to stop; the others read it after a sync. Two slots by position parity,
@@ -578,11 +579,16 @@ const char *l3m_decode(const l3m_model *m, int32_t tok, int *len) {
 int l3m_perf_read(l3m_model *m, l3m_perf *out) {
     memset(out, 0, sizeof *out);
     out->l3_miss = out->dram_bytes = out->energy_j = out->llc_occupancy = NAN;
-    double wait = 0;
-    for (int r = 0; r < m->n; r++) wait += l3m_sync_wait_ns(m->pool, r) - m->w[r].cold_wait_ns;
-    wait = m->n ? wait / m->n : 0;
-    double tokens = m->tokens, ns = m->ns - m->cold_ns, dwait = wait - m->wait_ns;
-    m->tokens = 0; m->ns = 0; m->cold_ns = 0; m->wait_ns = wait;
+    double wait = 0, cold = 0;
+    for (int r = 0; r < m->n; r++) {
+        worker *w = &m->w[r];
+        wait += l3m_sync_wait_ns(m->pool, r) - w->cold_wait_ns;
+        cold += w->cold_ns;
+        w->cold_ns = 0;
+    }
+    if (m->n) { wait /= m->n; cold /= m->n; }
+    double tokens = m->tokens, ns = m->ns - cold, dwait = wait - m->wait_ns;
+    m->tokens = 0; m->ns = 0; m->wait_ns = wait;
     if (tokens <= 0) return -1;
     out->tokens = tokens;
     out->ns_token = ns / tokens;
