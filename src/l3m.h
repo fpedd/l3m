@@ -20,9 +20,9 @@ typedef struct {
 
 typedef struct {
     double tokens;         // forward passes since the previous read, prompt included
-    double ns_token;       // wall time per token
-    double ns_compute;     // per token outside l3m_sync, averaged over ranks (mostly gemv)
-    double ns_wait;        // per token in l3m_sync, averaged over ranks
+    double ns_token;       // wall time per token minus mean rank eviction time in cold mode
+    double ns_compute;     // ns_token minus ns_wait (mostly gemv)
+    double ns_wait;        // per token in l3m_sync, averaged over ranks, excluding the eviction sync
     double bytes_token;    // weight bytes streamed per token
     double l2_bytes;       // private L2 summed over the ranks
     double l3_miss, dram_bytes, energy_j, llc_occupancy;   // counters per token, occupancy in bytes; NAN if unavailable
