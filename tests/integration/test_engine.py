@@ -144,17 +144,49 @@ def test_smt_siblings(exports):
     assert a.describe() == b.describe()
 
 
-def fake_sysfs(root, l2):
-    """One 4 MiB L3 over cpus with {cpu: (L2 KiB, cpus sharing that L2)}."""
+def fake_sysfs(root, l2, l3=None):
+    """Per-CPU L2 (KiB, sharing CPUs) and L3 (KiB, sharing CPUs, optional ID)."""
     for c, (kib, shared) in l2.items():
         d = root / f"sys/devices/system/cpu/cpu{c}"
         (d / "topology").mkdir(parents=True)
         (d / "topology/thread_siblings_list").write_text(f"{c}\n")
-        for i, (level, size, cpus) in enumerate([(2, f"{kib}K", shared), (3, "4096K", list(l2))]):
-            for name, v in [("level", level), ("type", "Unified"), ("size", size), ("id", 0),
+        caches = [(kib, shared, 0), l3[c] if l3 else (4096, list(l2), 0)]
+        for i, (size, cpus, cache_id) in enumerate(caches):
+            cache = d / f"cache/index{i}"
+            cache.mkdir(parents=True)
+            for name, v in [("level", i + 2), ("type", "Unified"), ("size", f"{size}K"),
                             ("shared_cpu_list", ",".join(map(str, cpus)))]:
-                (d / f"cache/index{i}").mkdir(parents=True, exist_ok=True)
-                (d / f"cache/index{i}/{name}").write_text(f"{v}\n")
+                (cache / name).write_text(f"{v}\n")
+            if cache_id is not None:
+                (cache / "id").write_text(f"{cache_id}\n")
+
+
+@pytest.mark.parametrize("layout", ["shared", "split", "unknown", "private_l2"])
+def test_uneven_shards_share_l3(tmp_path, monkeypatch, layout):
+    if len(CPUS) < 2:
+        pytest.skip("needs 2 cpus")
+    cpus = cores(2)
+    l2 = {c: (64, [c]) for c in cpus}
+    l3 = {c: (416, cpus, 0) for c in cpus}
+    if layout == "split":
+        l3 = {c: (208, [c], c) for c in cpus}
+    elif layout == "unknown":
+        l3 = {c: (416, cpus, None) for c in cpus}
+    elif layout == "private_l2":
+        l2[cpus[0]] = (1024, [cpus[0]])
+        l3 = {c: (64, cpus, 0) for c in cpus}
+    fake_sysfs(tmp_path, l2, l3)
+    monkeypatch.setenv("L3M_SYSFS", str(tmp_path))
+    spec = tiny_spec()
+    spec.n_heads = spec.n_kv_heads = 1   # one rank owns all attention weights and KV
+    path = tmp_path / "uneven.l3m"
+    export.write(export.load_model(spec), "f32", "f32", path)
+    if layout == "shared":
+        with l3m.Model(path, cpus=cpus) as m:
+            assert_fast_matches_reference(m, path)
+    else:
+        with pytest.raises(RuntimeError):
+            l3m.Model(path, cpus=cpus)
 
 
 def test_hybrid_budgets(exports, tmp_path, monkeypatch, capfd):
@@ -166,7 +198,7 @@ def test_hybrid_budgets(exports, tmp_path, monkeypatch, capfd):
     monkeypatch.setenv("L3M_SYSFS", str(tmp_path))
     capfd.readouterr()
     l3m.Model(exports[("tiny_llama", "f32")], cpus=big + small, verbose=True)
-    ranks = re.findall(r"vocab tiles \[(\d+), (\d+)\).*budget [\d.]+ of ([\d.]+) nominal", capfd.readouterr().err)
+    ranks = re.findall(r"vocab tiles \[(\d+), (\d+)\).*budget share [\d.]+ of ([\d.]+) nominal", capfd.readouterr().err)
     tiles = [int(hi) - int(lo) for lo, hi, _ in ranks]
     assert [float(n) for *_, n in ranks] == [3.0, 3.0, 1.5, 1.5]
     assert min(tiles[:2]) > max(tiles[2:])

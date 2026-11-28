@@ -415,6 +415,31 @@ static int shares_core(const l3m_hw *hw, const int *cpus, int n) {
     return s;
 }
 
+static int over_budget(const l3m_model *m, double *room) {
+    size_t used[L3M_MAX_CORES] = {0};
+    int over = 0;
+    for (int r = 0; r < m->n; r++) {
+        int c = l3m_hw_core(&m->hw, m->w[r].cpu);
+        if (c < 0) over = 1;
+        else used[c] += m->w[r].arena_size;
+    }
+    // Each participating core contributes its L3 share. Its L2 can only hold its own shard.
+    for (int c = 0; c < m->hw.n_cores; c++) {
+        if (!used[c]) continue;
+        const l3m_core *core = &m->hw.core[c];
+        int g = core->group;
+        if (g < 0 || m->hw.l3_id[g] < 0) {
+            // Without a cache ID, only count the original per-core share.
+            over |= used[c] > l3m_hw_nominal(&m->hw, core->cpu) * L3M_RESIDENT_FRACTION;
+            continue;
+        }
+        room[g] += (double)m->hw.l3_bytes[g] / m->hw.group_cores[g] * L3M_RESIDENT_FRACTION;
+        room[g] -= fmax(0, used[c] - core->l2_bytes * L3M_RESIDENT_FRACTION);
+    }
+    for (int g = 0; g < m->hw.n_groups; g++) over |= room[g] < 0;
+    return over;
+}
+
 static int has_clflushopt(void) {
     unsigned a, b, c, d;
     return __get_cpuid_count(7, 0, &a, &b, &c, &d) && (b & bit_CLFLUSHOPT);
@@ -493,9 +518,8 @@ l3m_model *l3m_load(const char *path, const l3m_opts *opts) {
     l3m_pool_run(m->pool, job_build, m);
     for (int r = 0; r < n; r++) if (!m->w[r].arena) return fail(m, "shard allocation failed");
 
-    // Over budget: the default placement first widens to every L3, then the load fails unless forced.
-    int over = 0;
-    for (int r = 0; r < n; r++) over |= m->w[r].arena_size > l3m_hw_nominal(&m->hw, m->w[r].cpu) * L3M_RESIDENT_FRACTION;
+    double room[L3M_MAX_GROUPS] = {0};
+    int over = over_budget(m, room);
     int all[L3M_MAX_CORES], n_all = over && !o.cpus ? default_cpus(&m->hw, 1, all) : 0;
     if (n_all > n) {
         o.cpus = all; o.n_cpus = n_all;
@@ -506,16 +530,18 @@ l3m_model *l3m_load(const char *path, const l3m_opts *opts) {
     for (int r = 0; r < n; r++) {
         worker *w = &m->w[r];
         double nominal = (double)l3m_hw_nominal(&m->hw, w->cpu);
-        int bad = w->arena_size > nominal * L3M_RESIDENT_FRACTION;
         budget += nominal * L3M_RESIDENT_FRACTION;
         m->weight_bytes += w->weight_bytes;
-        if (o.verbose || (bad && !o.force))
+        if (o.verbose)
             fprintf(stderr, "l3m: rank %2d cpu %3d  heads [%d, %d)  vocab tiles [%d, %d)  weights %.2f + kv %.2f MiB, "
-                            "resident budget %.2f of %.2f nominal%s\n",
+                            "budget share %.2f of %.2f nominal\n",
                     r, w->cpu, w->head_lo, w->head_hi, w->v_lo, w->v_hi,
                     w->weight_bytes / MiB, (w->arena_size - w->weight_bytes) / MiB,
-                    nominal * L3M_RESIDENT_FRACTION / MiB, nominal / MiB, bad ? "  OVER" : "");
+                    nominal * L3M_RESIDENT_FRACTION / MiB, nominal / MiB);
     }
+    if (over && (o.verbose || !o.force))
+        for (int g = 0; g < m->hw.n_groups; g++)
+            if (room[g] < 0) fprintf(stderr, "l3m: L3 group %d exceeds its resident budget by %.2f MiB\n", g, -room[g] / MiB);
     if (over && !o.force) {
         char msg[256], ctx[48] = "";
         if (m->weight_bytes < budget) snprintf(ctx, sizeof ctx, "a shorter --ctx (now %d), ", m->ctx);
