@@ -40,6 +40,21 @@ def test_byte_level_pieces(cli, tmp_path, digits):
     assert model.encode("\n\n1", bos=False) == ([258, 49] if digits else [10, 10, 49])
 
 
+@pytest.mark.parametrize("digits", [False, True])
+def test_unicode_byte_level_pieces(cli, tmp_path, digits):
+    # Give the tokenizer merges that can detect boundaries between Unicode classes.
+    merges = [
+        b"\xe2\x80", "”".encode(), "!”".encode(), "é".encode(), "”é".encode(),
+        "٢".encode(), "٣".encode(), "٢٣".encode(), "\u00a0".encode(), "\u00a0é".encode(),
+    ]
+    flags = archs.DIGITS if digits else 0
+    model = with_tokens(tmp_path / "unicode.l3m", BYTES + [(b, -i - 1.) for i, b in enumerate(merges)], flags)
+    assert model.encode("!”", bos=False) == [260]
+    assert model.encode("”é", bos=False) == [259, 261]
+    assert model.encode("٢٣", bos=False) == ([263, 264] if digits else [265])
+    assert model.encode("\u00a0é", bos=False) == [266, 261]
+
+
 MERGES = {258: (b"ab", -3.0), 259: (b"bc", -1.0), 260: (b"xy", -1.0), 261: (b"xyz", -2.0), 262: (b"aa", -4.0),
           263: (b" a", -5.0), 264: ("ü".encode(), archs.NO_MERGE), 265: (b",", 0.0)}
 

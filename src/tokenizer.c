@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "tokenizer.h"
+#include "unicode_classes.h"
 
 // Bytes, then length, then higher score first so lookup finds the best duplicate.
 static int cmp_tok(const void *a, const void *b, void *arg) {
@@ -124,11 +125,29 @@ static int merge(const l3m_tokenizer *t, int32_t *out, int lo, int n) {
     return lo + k;
 }
 
-enum { SPACE, LETTER, DIGIT, PUNCT };
-static int cls(uint8_t c) {   // non-ASCII counts as a letter
-    if (c == ' ' || (c >= '\t' && c <= '\r')) return SPACE;
-    if (c >= '0' && c <= '9') return DIGIT;
-    return c >= 0x80 || ((c | 32) >= 'a' && (c | 32) <= 'z') ? LETTER : PUNCT;
+static int cls(const uint8_t *p, int *len) {
+    *len = 1;
+    uint8_t c = *p;
+    if (c < 0x80) {
+        if (c == ' ' || (c >= '\t' && c <= '\r')) return SPACE;
+        if (c >= '0' && c <= '9') return NUMBER;
+        return ((c | 32) >= 'a' && (c | 32) <= 'z') ? LETTER : PUNCT;
+    }
+    if (c < 0xC2 || c > 0xF4) return PUNCT;
+    int n = utf8_len(p);
+    if (n == 1) return PUNCT;
+    if ((c == 0xE0 && p[1] < 0xA0) || (c == 0xED && p[1] >= 0xA0) ||
+        (c == 0xF0 && p[1] < 0x90) || (c == 0xF4 && p[1] >= 0x90)) return PUNCT;
+    uint32_t cp = c & (0x7F >> n);
+    for (int i = 1; i < n; i++) cp = (cp << 6) | (p[i] & 0x3F);
+    *len = n;
+    int lo = 0, hi = sizeof unicode_classes / sizeof *unicode_classes;
+    while (hi - lo > 1) {
+        int mid = (lo + hi) / 2;
+        if (unicode_classes[mid] >> 2 <= cp) lo = mid;
+        else hi = mid;
+    }
+    return unicode_classes[lo] & 3;
 }
 
 // End of the pre-tokenizer piece at p. Byte-level BPE: GPT-2's regex
@@ -144,13 +163,30 @@ static const uint8_t *piece_end(const l3m_tokenizer *t, const uint8_t *p) {
     if (*p == '\'')
         for (int i = 0; i < 7; i++)
             if (!strncmp((const char *)p + 1, contraction[i], strlen(contraction[i]))) return p + 1 + strlen(contraction[i]);
-    if (t->digits && cls(*p) == DIGIT) return p + 1;
-    const uint8_t *q = p + (*p == ' ' && p[1] && cls(p[1]) != SPACE && !(t->digits && cls(p[1]) == DIGIT));
-    int k = cls(*q);
-    if (k != SPACE) { while (*q && cls(*q) == k) q++; return q; }
-    while (*q && cls(*q) == SPACE) q++;
-    int end = !*q || (t->digits && cls(*q) == DIGIT);
-    return q - p > 1 && !end ? q - 1 : q;   // the last space goes to the next word
+    int len, k = cls(p, &len);
+    const uint8_t *q = p;
+    if (*p == ' ' && p[1]) {
+        int next_len;
+        int next = cls(p + 1, &next_len);
+        if (next != SPACE && !(t->digits && next == NUMBER)) {
+            q++;
+            k = next;
+            len = next_len;
+        }
+    }
+    if (t->digits && k == NUMBER) return q + len;
+    const uint8_t *last;
+    int next;
+    do {
+        last = q;
+        q += len;
+        if (!*q) return q;
+        next = cls(q, &len);
+    } while (next == k);
+    // GPT-2 leaves the last whitespace character for the next piece.
+    // The optional prefix takes a literal space only.
+    if (k == SPACE && last != p && !(t->digits && next == NUMBER)) return last;
+    return q;
 }
 
 int l3m_tokenizer_encode(const l3m_tokenizer *t, const char *text, int add_bos, int32_t *out, int max) {
