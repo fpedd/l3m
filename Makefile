@@ -30,8 +30,9 @@ tests/test_kernels: tests/test_kernels.c $(LIB_OBJ)
 build/%: bench/%.c $(LIB_OBJ) | build
 	$(CC) $(CFLAGS) -Isrc -o $@ $^ $(LDLIBS)
 
-test: tests/test_kernels
+test: tests/test_kernels bench
 	./tests/test_kernels
+	sh tests/test_bench_affinity.sh
 
 bench: $(patsubst bench/%.c, build/%, $(wildcard bench/*.c))
 

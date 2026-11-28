@@ -28,6 +28,7 @@ typedef struct {
 
 int    l3m_hw_probe(l3m_hw *hw);                                  // 0 on success
 int    l3m_hw_core(const l3m_hw *hw, int cpu);                    // index into core, -1 if unknown
+int    l3m_hw_allowed_cpus(const l3m_hw *hw, int *cpus, int max); // one allowed CPU per core, in topology order
 size_t l3m_hw_l2(const l3m_hw *hw, int cpu);                      // this core's L2 share, 0 if unknown
 size_t l3m_hw_nominal(const l3m_hw *hw, int cpu);                 // L2 share + L3 / cores in that L3
 

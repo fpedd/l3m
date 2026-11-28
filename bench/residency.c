@@ -60,7 +60,7 @@ int main(int argc, char **argv) {
     if (l3m_hw_probe(&hw)) { fprintf(stderr, "cannot read topology\n"); return 1; }
     int cpus[L3M_MAX_CORES], n;
     if (cores) n = l3m_parse_cpus(cores, cpus, L3M_MAX_CORES);
-    else { n = hw.n_cores; for (int i = 0; i < n; i++) cpus[i] = hw.core[i].cpu; }
+    else n = l3m_hw_allowed_cpus(&hw, cpus, L3M_MAX_CORES);
     if (n < 1) { fprintf(stderr, "bad --cores\n"); return 1; }
     l3m_print_hw(stdout);
     l3m_hwcounters *hc = l3m_hwcounters_open(0);

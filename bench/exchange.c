@@ -44,7 +44,7 @@ static void xchg_job(l3m_pool *p, int rank, void *v) {
 }
 
 int main(int argc, char **argv) {
-    const char *cores = NULL;                        // default: the first 8 physical cores
+    const char *cores = NULL;                        // default: the first 8 allowed physical cores
     int iters = 100000;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--cores") && i + 1 < argc) cores = argv[++i];
@@ -53,7 +53,7 @@ int main(int argc, char **argv) {
     }
     int cpus[L3M_MAX_CORES], n = cores ? l3m_parse_cpus(cores, cpus, L3M_MAX_CORES) : 0;
     l3m_hw hw;
-    if (!cores && !l3m_hw_probe(&hw)) for (; n < hw.n_cores && n < 8; n++) cpus[n] = hw.core[n].cpu;
+    if (!cores && !l3m_hw_probe(&hw)) n = l3m_hw_allowed_cpus(&hw, cpus, 8);
     if (n < 1) { fprintf(stderr, "bad --cores\n"); return 1; }
     if (iters < CHUNK) iters = CHUNK;
     l3m_pool *pool = l3m_pool_start(cpus, n);
