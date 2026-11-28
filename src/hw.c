@@ -127,6 +127,22 @@ int l3m_hw_core(const l3m_hw *hw, int cpu) {
     return cpu >= 0 && cpu < L3M_MAX_CPUS ? hw->core_of[cpu] : -1;
 }
 
+int l3m_hw_allowed_cpus(const l3m_hw *hw, int *cpus, int max) {
+    cpu_set_t allowed;
+    if (sched_getaffinity(0, sizeof allowed, &allowed)) return -1;
+    int pick[L3M_MAX_CORES];
+    for (int i = 0; i < hw->n_cores; i++) pick[i] = -1;
+    for (int cpu = 0; cpu < CPU_SETSIZE && cpu < L3M_MAX_CPUS; cpu++) {
+        if (!CPU_ISSET(cpu, &allowed)) continue;
+        int core = l3m_hw_core(hw, cpu);
+        if (core >= 0 && pick[core] < 0) pick[core] = cpu;
+    }
+    int n = 0;
+    for (int i = 0; i < hw->n_cores && n < max; i++)
+        if (pick[i] >= 0) cpus[n++] = pick[i];
+    return n;
+}
+
 size_t l3m_hw_l2(const l3m_hw *hw, int cpu) {
     int c = l3m_hw_core(hw, cpu);
     return c < 0 ? 0 : hw->core[c].l2_bytes;

@@ -3,7 +3,6 @@
 // rank has passed the last gather of layer l, so one copy of each is enough.
 #include <cpuid.h>
 #include <math.h>
-#include <sched.h>
 #include <stdalign.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -387,19 +386,18 @@ static void generate_ref(l3m_model *m) {   // the same loop on one thread
 
 // One allowed CPU per physical core of the largest L3, or of every L3 when wide.
 static int default_cpus(const l3m_hw *hw, int wide, int *cpus) {
-    cpu_set_t ok;
-    sched_getaffinity(0, sizeof ok, &ok);
-    int pick[L3M_MAX_CORES], g = -1, n = 0;
-    for (int c = 0; c < hw->n_cores; c++) pick[c] = -1;
-    for (int cpu = 0; cpu < CPU_SETSIZE && cpu < L3M_MAX_CPUS; cpu++) {
-        int c = l3m_hw_core(hw, cpu);
-        if (c >= 0 && pick[c] < 0 && CPU_ISSET(cpu, &ok)) pick[c] = cpu;
+    int n = l3m_hw_allowed_cpus(hw, cpus, L3M_MAX_CORES);
+    if (wide || n < 1) return n;
+
+    int group = -1;
+    for (int i = 0; i < n; i++) {
+        int g = hw->core[l3m_hw_core(hw, cpus[i])].group;
+        if (g >= 0 && (group < 0 || hw->l3_bytes[g] > hw->l3_bytes[group])) group = g;
     }
-    for (int c = 0; c < hw->n_cores; c++)
-        if (pick[c] >= 0 && (g < 0 || hw->l3_bytes[hw->core[c].group] > hw->l3_bytes[g])) g = hw->core[c].group;
-    for (int c = 0; c < hw->n_cores; c++)
-        if (pick[c] >= 0 && (wide || hw->core[c].group == g)) cpus[n++] = pick[c];
-    return n;
+    int selected = 0;
+    for (int i = 0; i < n; i++)
+        if (hw->core[l3m_hw_core(hw, cpus[i])].group == group) cpus[selected++] = cpus[i];
+    return selected;
 }
 
 // 2 if a cpu repeats, 1 if two cpus are SMT siblings of one core.
